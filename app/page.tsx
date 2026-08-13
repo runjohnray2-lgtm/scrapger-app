@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useMemo } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -92,6 +92,7 @@ export default function Home() {
   const [loadingState, setLoadingState] = useState<StateCode | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<"all" | "buy" | "watch">("all")
+  const [priceFilter, setPriceFilter] = useState<number | "all">("all")
 
   const cfg = STATE_CONFIG[activeState]
 
@@ -103,6 +104,7 @@ export default function Home() {
       const data = await res.json()
       if (data.success) {
         setDataByState(prev => ({ ...prev, [state]: { games: data.games, timestamp: data.timestamp } }))
+        setPriceFilter("all")
       } else {
         setError(data.error ?? "Scrape failed — try again")
       }
@@ -116,9 +118,20 @@ export default function Home() {
   const current = dataByState[activeState]
   const isLoading = loadingState === activeState
 
+  // Distinct ticket prices available for the current state's data, low to high.
+  const availablePrices = useMemo(() => {
+    const games = current?.games ?? []
+    return Array.from(new Set(games.map(g => g.price))).sort((a, b) => a - b)
+  }, [current])
+
   let displayGames: Game[] = current?.games ?? []
   if (filter === "buy") displayGames = displayGames.filter(g => g.signal === "BUY" || g.signal === "GINTHER BUY")
   if (filter === "watch") displayGames = displayGames.filter(g => g.signal === "WATCH")
+  if (priceFilter !== "all") displayGames = displayGames.filter(g => g.price === priceFilter)
+
+  // Best EV first — the whole point of the tool is "what's the best play right now,"
+  // so the list should never make you hunt for it.
+  displayGames = [...displayGames].sort((a, b) => b.ev - a.ev)
 
   const buyCount = (state: StateCode) => {
     const d = dataByState[state]
@@ -166,7 +179,7 @@ export default function Home() {
         )}
 
         {/* State Tabs */}
-        <Tabs value={activeState} onValueChange={v => setActiveState(v as StateCode)}>
+        <Tabs value={activeState} onValueChange={v => { setActiveState(v as StateCode); setPriceFilter("all") }}>
           <TabsList className="bg-gray-800 border border-gray-700">
             {(["oregon", "california"] as StateCode[]).map(state => {
               const s = STATE_CONFIG[state]
@@ -196,7 +209,7 @@ export default function Home() {
                   <TrendChart state={state} />
 
                   {/* Filter bar */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-gray-400 text-xs">Filter:</span>
                     {(["all", "buy", "watch"] as const).map(f => (
                       <Button
@@ -209,8 +222,31 @@ export default function Home() {
                         {f === "all" ? "All Games" : f === "buy" ? "🟢 BUY" : "👀 WATCH"}
                       </Button>
                     ))}
+
+                    <span className="text-gray-600 text-xs px-1">|</span>
+                    <span className="text-gray-400 text-xs">Price:</span>
+                    <Button
+                      size="sm"
+                      variant={priceFilter === "all" ? "default" : "outline"}
+                      onClick={() => setPriceFilter("all")}
+                      className={`text-xs px-2 py-1 h-7 ${priceFilter === "all" ? "bg-blue-600" : "border-gray-700 text-gray-400"}`}
+                    >
+                      All
+                    </Button>
+                    {availablePrices.map(p => (
+                      <Button
+                        key={p}
+                        size="sm"
+                        variant={priceFilter === p ? "default" : "outline"}
+                        onClick={() => setPriceFilter(p)}
+                        className={`text-xs px-2 py-1 h-7 ${priceFilter === p ? "bg-blue-600" : "border-gray-700 text-gray-400"}`}
+                      >
+                        ${p}
+                      </Button>
+                    ))}
+
                     <span className="text-gray-500 text-xs ml-auto">
-                      {displayGames.length} games · Last scraped {dataByState[state]?.timestamp
+                      {displayGames.length} games · sorted best EV first · Last scraped {dataByState[state]?.timestamp
                         ? new Date(dataByState[state]!.timestamp).toLocaleTimeString()
                         : "—"}
                     </span>
