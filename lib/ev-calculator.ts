@@ -67,16 +67,22 @@ function ticketsForPct(targetPct: number, p: number): number {
   return Math.log(1 - targetPct) / Math.log(1 - p)
 }
 
+// `unclaimed` is the number of top prizes still out there. Each remaining top
+// prize adds topPrize / ticketsLeft to the expected value, so the jackpot term
+// is unclaimed * topPrize / ticketsLeft. When the count is unknown (null /
+// undefined) we assume 1 remaining, which is the old behavior.
 export function calculateEV(
   price: number,
   topPrize: number,
   pctSold: number,
-  printRun: number
+  printRun: number,
+  unclaimed?: number | null
 ): number {
   const ticketsLeft = Math.round(printRun * (1 - pctSold))
   if (ticketsLeft <= 0) return -price
   const smallPrizesEV = price * 0.45
-  const jackpotEV = topPrize / ticketsLeft
+  const topPrizesRemaining = unclaimed ?? 1
+  const jackpotEV = (topPrizesRemaining * topPrize) / ticketsLeft
   return jackpotEV + smallPrizesEV - price
 }
 
@@ -87,20 +93,19 @@ export function processGames(
   return rawGames.map(raw => {
     const printRun = raw.printRunOverride ?? getPrintRun(raw.price, state)
     const ticketsLeft = Math.round(printRun * (1 - raw.pctSold))
-    const ev = calculateEV(raw.price, raw.topPrize, raw.pctSold, printRun)
-
     const unclaimed = raw.unclaimed ?? null
     const totalPrizes = raw.totalPrizes ?? null
+    const ev = calculateEV(raw.price, raw.topPrize, raw.pctSold, printRun, unclaimed)
 
+    // Ginther Ratio = original top-prize count / top prizes still unclaimed.
+    // Only computed when the original count is actually known. The old fallback
+    // (unclaimed / (1 - pctSold)) / unclaimed cancelled out to 1 / (1 - pctSold),
+    // i.e. a pure sell-through number that said nothing about prizes remaining,
+    // so it has been removed. No known total => null (shown as N/A).
     let gintherRatio: number | null = null
 
-    if (unclaimed !== null && unclaimed > 0) {
-      if (totalPrizes !== null) {
-        gintherRatio = totalPrizes / unclaimed
-      } else if (raw.pctSold < 0.9999) {
-        const estimatedTotal = unclaimed / (1 - raw.pctSold)
-        gintherRatio = estimatedTotal / unclaimed
-      }
+    if (unclaimed !== null && unclaimed > 0 && totalPrizes !== null && totalPrizes > 0) {
+      gintherRatio = totalPrizes / unclaimed
     }
 
     const signal = getSignal(ev, gintherRatio, unclaimed)
